@@ -3,3 +3,6 @@ dist
 .env
 *.log
 .DS_Store
+.data/
+qa/node_modules
+qa/reports/

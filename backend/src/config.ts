@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ORG_ID } from '@cockpit/protocol';
 
 const env = process.env;
@@ -16,4 +18,6 @@ export const config = {
     .map((s) => s.trim())
     .filter(Boolean),
   videoAutostart: (env.VIDEO_AUTOSTART ?? 'true') === 'true',
+  dataDir: env.DATA_DIR ?? join(tmpdir(), 'flytbase-incidents'),
+  mutation: env.MUTATION ?? '',
 };

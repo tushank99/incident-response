@@ -217,3 +217,223 @@ export interface ActiveFault {
   until: number | null;
   value?: number;
 }
+
+/* ============================================================================
+ * Live Incident Response — Shared Contract
+ * ============================================================================ */
+
+export type FreshnessState =
+  | 'Live'
+  | 'Delayed'
+  | 'Stale'
+  | 'Disconnected'
+  | 'Unavailable';
+
+export type FreshnessSignalKind =
+  | 'telemetry'
+  | 'position'
+  | 'participant_location'
+  | 'video'
+  | 'socket';
+
+export interface FreshnessThreshold {
+  expectedIntervalMs: number;
+  liveMaxAgeMs: number;
+  delayedMaxAgeMs: number;
+}
+
+export const FRESHNESS_POLICY: Record<
+  Exclude<FreshnessSignalKind, 'socket'>,
+  FreshnessThreshold
+> = {
+  // heartbeat / battery / flight_status: 1 Hz (1000 ms)
+  telemetry: { expectedIntervalMs: 1000, liveMaxAgeMs: 2500, delayedMaxAgeMs: 6000 },
+  // global_position / attitude: 2 Hz (500 ms)
+  position: { expectedIntervalMs: 500, liveMaxAgeMs: 1500, delayedMaxAgeMs: 4000 },
+  // participant location updates (browser geolocation / mock updates)
+  participant_location: { expectedIntervalMs: 5000, liveMaxAgeMs: 12000, delayedMaxAgeMs: 30000 },
+  // video decoded frame progression
+  video: { expectedIntervalMs: 1000, liveMaxAgeMs: 2000, delayedMaxAgeMs: 4500 },
+};
+
+export interface FreshnessInput {
+  kind: FreshnessSignalKind;
+  nowMs: number;
+  lastUpdatedAtMs: number | null;
+  sourceConnected: boolean;
+  viewerConnected: boolean;
+  available: boolean;
+}
+
+/**
+ * Pure, centralized freshness state evaluator shared by frontend, backend, and QA.
+ */
+export function evaluateFreshness(input: FreshnessInput): FreshnessState {
+  if (!input.available) return 'Unavailable';
+  if (!input.viewerConnected || !input.sourceConnected) return 'Disconnected';
+  if (input.kind === 'socket') return 'Live';
+  if (input.lastUpdatedAtMs === null) return 'Unavailable';
+  const ageMs = Math.max(0, input.nowMs - input.lastUpdatedAtMs);
+  const policy = FRESHNESS_POLICY[input.kind];
+  if (ageMs <= policy.liveMaxAgeMs) return 'Live';
+  if (ageMs <= policy.delayedMaxAgeMs) return 'Delayed';
+  return 'Stale';
+}
+
+export type IncidentStatus = 'active' | 'closed';
+
+export interface GeoPoint {
+  latitude: number;
+  longitude: number;
+}
+
+export type IncidentGeometry =
+  | { type: 'Point'; coordinates: [number, number] }
+  | { type: 'Polygon'; coordinates: [number, number][][] };
+
+export interface IncidentParticipant {
+  id: string;
+  incidentId: string;
+  displayName: string;
+  roleLabel: string;
+  joinedAt: number;
+  leftAt: number | null;
+  connected: boolean;
+  lastSeenAt: number;
+  location: (GeoPoint & { updatedAt: number }) | null;
+}
+
+export interface ContextSnapshot {
+  droneId: string;
+  latitude: number;
+  longitude: number;
+  height: number;
+  heading: number;
+  capturedAt: number;
+  frameDataUrl?: string;
+}
+
+export interface IncidentAnnotation {
+  id: string;
+  incidentId: string;
+  authorId: string;
+  authorName: string;
+  kind: 'point' | 'zone' | 'staging';
+  label: string;
+  geometry: IncidentGeometry;
+  contextSnapshot?: ContextSnapshot;
+  createdAt: number;
+}
+
+export interface IncidentMessage {
+  id: string;
+  incidentId: string;
+  senderId: string;
+  senderName: string;
+  recipientId: string | null; // null = broadcast to all
+  body: string;
+  ackedBy: string[];
+  createdAt: number;
+}
+
+export interface IncidentObservation {
+  id: string;
+  incidentId: string;
+  authorId: string;
+  authorName: string;
+  text: string;
+  latitude: number;
+  longitude: number;
+  contextSnapshot?: ContextSnapshot;
+  createdAt: number;
+}
+
+export type IncidentEventType =
+  | 'incident.created'
+  | 'incident.closed'
+  | 'participant.joined'
+  | 'participant.left'
+  | 'participant.connected'
+  | 'participant.disconnected'
+  | 'participant.location'
+  | 'annotation.created'
+  | 'message.sent'
+  | 'message.acked'
+  | 'observation.created'
+  | 'drone.alert'
+  | 'drone.removed';
+
+export interface IncidentEvent<T = Record<string, unknown>> {
+  incidentId: string;
+  seq: number;
+  clientEventId?: string;
+  type: IncidentEventType;
+  actorId: string;
+  actorName: string;
+  payload: T;
+  createdAt: number;
+}
+
+export interface IncidentSnapshot {
+  id: string;
+  title: string;
+  status: IncidentStatus;
+  location: GeoPoint;
+  droneIds: string[];
+  ownerId: string;
+  createdAt: number;
+  closedAt: number | null;
+  seq: number;
+  participants: IncidentParticipant[];
+  annotations: IncidentAnnotation[];
+  messages: IncidentMessage[];
+  observations: IncidentObservation[];
+}
+
+export interface CreateIncidentRequest {
+  title: string;
+  location: GeoPoint;
+  droneIds: string[];
+  ownerName?: string;
+}
+
+export interface CreateIncidentResponse {
+  incident: IncidentSnapshot;
+  ownerToken: string;
+  inviteToken: string;
+  inviteUrlFragment: string;
+}
+
+export interface JoinIncidentRequest {
+  inviteToken: string;
+  displayName: string;
+  roleLabel?: string;
+  clientEventId: string;
+}
+
+export interface JoinIncidentResponse {
+  participant: IncidentParticipant;
+  sessionToken: string;
+  snapshot: IncidentSnapshot;
+}
+
+export interface CloseIncidentResponse {
+  incident: IncidentSnapshot;
+  reviewerToken: string;
+}
+
+export const INCIDENT_NAMESPACE = '/incident';
+
+export const INCIDENT_SOCKET_EVENTS = {
+  EVENT: 'incident:event',
+  TELEMETRY: 'incident:telemetry',
+  DEVICES: 'incident:devices',
+  CLOSED: 'incident:closed',
+} as const;
+
+export interface IncidentTelemetryEnvelope {
+  deviceId: string;
+  attribute: TelemetryAttribute;
+  payload: unknown;
+  receivedAt: number;
+}

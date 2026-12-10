@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
@@ -8,8 +9,11 @@ import { controlRouter } from './control/router.js';
 import { FaultController } from './control/faults.js';
 import { SimClient } from './control/sim-client.js';
 import { VideoController } from './control/video.js';
+import { incidentsRouter } from './incidents/router.js';
+import { IncidentService } from './incidents/service.js';
+import { IncidentStore } from './incidents/store.js';
 import { RetainedStore } from './socket/retained.js';
-import { attachSocket } from './socket/server.js';
+import { attachSocket, type IncidentSocketHooks } from './socket/server.js';
 
 export interface AppOptions {
   simSharedSecret: string;
@@ -20,6 +24,8 @@ export interface AppOptions {
   videoRtspInternal: string;
   videoWhepPublicUrl: string;
   videoSampleFiles: string[];
+  dataDir?: string;
+  mutation?: string;
 }
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -32,6 +38,7 @@ export function createApp(opts: AppOptions) {
   const startedAt = Date.now();
   let simConnected = false;
   let faults: FaultController | undefined;
+  let incidentHooks: IncidentSocketHooks | undefined;
 
   const hub = attachSocket(httpServer, {
     simSharedSecret: opts.simSharedSecret,
@@ -48,7 +55,31 @@ export function createApp(opts: AppOptions) {
       simConnected = connected;
     },
     faults: () => faults,
+    incidents: () => incidentHooks,
   });
+
+  const incidentStore = new IncidentStore(opts.dataDir ?? join(tmpdir(), 'flytbase-incidents'));
+  const incidentService = new IncidentService(
+    incidentStore,
+    {
+      emitEvent: hub.emitIncidentEvent,
+      emitClosed: hub.emitIncidentClosed,
+    },
+    opts.mutation ?? '',
+  );
+  incidentHooks = {
+    verifySocketAuth: (incidentId, token) => incidentService.verifyToken(incidentId, token),
+    onConnectionChange: (incidentId, actorId, actorName, connected) =>
+      incidentService.markParticipantConnection(incidentId, actorId, actorName, connected),
+    activeIncidentsForDrone: (droneId) =>
+      incidentStore
+        .listActive()
+        .filter((r) => r.snapshot.droneIds.includes(droneId))
+        .map((r) => r.snapshot.id),
+    activeIncidentIds: () => incidentStore.listActive().map((r) => r.snapshot.id),
+    droneIdsForIncident: (incidentId) => incidentStore.get(incidentId)?.snapshot.droneIds ?? [],
+    mutation: opts.mutation ?? '',
+  };
 
   const video = new VideoController({
     apiUrl: opts.videoApiUrl,
@@ -92,6 +123,7 @@ export function createApp(opts: AppOptions) {
   });
 
   app.use('/api/control', controlRouter(sim, video, faults));
+  app.use('/api/incidents', incidentsRouter(incidentService));
 
   app.get('/dashboard', (_req, res) => res.sendFile(join(publicDir, 'dashboard.html')));
   app.use('/dashboard', express.static(publicDir));
