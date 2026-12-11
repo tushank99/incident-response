@@ -64,6 +64,8 @@ export function ReviewIncidentPage() {
   if (!snapshot) return <div className="map-loading">Loading review…</div>;
 
   const activeSnap = scrubSeq ? buildSnapshotAtSeq(events, scrubSeq) ?? snapshot : snapshot;
+  const noMap =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('nomap') === '1';
 
   return (
     <div className="incident-workspace" data-testid="review-page">
@@ -77,9 +79,13 @@ export function ReviewIncidentPage() {
       </header>
       <div className="incident-body">
         <main className="incident-col-center mobile-show">
-          <Suspense fallback={<div className="map-loading">Loading map…</div>}>
-            <IncidentMap snapshotOverride={activeSnap} readOnly />
-          </Suspense>
+          {noMap ? (
+            <div className="map-loading">Map disabled (?nomap=1)</div>
+          ) : (
+            <Suspense fallback={<div className="map-loading">Loading map…</div>}>
+              <IncidentMap snapshotOverride={activeSnap} readOnly />
+            </Suspense>
+          )}
         </main>
         <aside className="incident-col-right mobile-show">
           <IncidentTimeline

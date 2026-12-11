@@ -1,0 +1,33 @@
+{
+  "overall": "failed",
+  "passed": 0,
+  "failed": 1,
+  "total": 1,
+  "requirementCoverage": {
+    "T05": "FAIL",
+    "T06": "FAIL",
+    "T07": "FAIL",
+    "T12": "FAIL",
+    "FR-3.2": "FAIL",
+    "FR-3.3": "FAIL",
+    "§8.1": "FAIL"
+  },
+  "scenarios": [
+    {
+      "title": "[T05,T06,T07,T12,FR-3.2,FR-3.3,§8.1] Telemetry switch, dynamic fields, video freeze, socket-delay 4000ms & drone removal",
+      "tags": [
+        "T05",
+        "T06",
+        "T07",
+        "T12",
+        "FR-3.2",
+        "FR-3.3",
+        "§8.1"
+      ],
+      "status": "failed",
+      "durationMs": 53991,
+      "error": "Error: [FreshnessInvariantMonitor] 1 violations. First: video Claimed Live with age 5015ms > delayedMaxAgeMs 4500ms"
+    }
+  ],
+  "generatedAt": "2026-12-11T08:55:21.902Z"
+}

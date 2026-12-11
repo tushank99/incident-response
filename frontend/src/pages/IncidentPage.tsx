@@ -2,13 +2,14 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import type { IncidentEvent, IncidentSnapshot } from '@cockpit/protocol';
 import { apiFetch } from '../api/client';
+import { config } from '../config';
 import { IncidentChat } from '../components/IncidentChat';
 import { IncidentDronePanel } from '../components/IncidentDronePanel';
 import { IncidentHeader } from '../components/IncidentHeader';
 import { IncidentTimeline } from '../components/IncidentTimeline';
 import { ParticipantsPanel } from '../components/ParticipantsPanel';
 import { connectIncidentSocket } from '../socket/incident-socket';
-import { useIncidentStore } from '../store/incident.store';
+import { computeIncidentDigest, useIncidentStore } from '../store/incident.store';
 
 const IncidentMap = lazy(() => import('../components/IncidentMap').then((m) => ({ default: m.IncidentMap })));
 
@@ -24,6 +25,18 @@ export function IncidentPage() {
 
   const [mobileTab, setMobileTab] = useState<MobileTab>('map');
   const [error, setError] = useState<string | null>(null);
+  const noMap =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('nomap') === '1';
+
+  // Always expose digest helper immediately when ?qa=1 is active (independent of lazy Cesium mount)
+  useEffect(() => {
+    if (!config.qaHook || !snapshot) return;
+    const prev = window.__INCIDENT_QA__;
+    window.__INCIDENT_QA__ = {
+      getEntities: prev?.getEntities ?? (() => []),
+      getDigest: () => computeIncidentDigest(snapshot),
+    };
+  }, [snapshot]);
 
   useEffect(() => {
     if (!id) return;
@@ -117,9 +130,15 @@ export function IncidentPage() {
         </aside>
 
         <main className={`incident-col-center ${mobileTab === 'map' ? 'mobile-show' : ''}`}>
-          <Suspense fallback={<div className="map-loading">Loading map…</div>}>
-            <IncidentMap />
-          </Suspense>
+          {noMap ? (
+            <div className="map-loading" data-testid="incident-map-disabled">
+              Map disabled (?nomap=1)
+            </div>
+          ) : (
+            <Suspense fallback={<div className="map-loading">Loading map…</div>}>
+              <IncidentMap />
+            </Suspense>
+          )}
         </main>
 
         <aside className={`incident-col-right ${mobileTab === 'chat' || mobileTab === 'history' ? 'mobile-show' : ''}`}>

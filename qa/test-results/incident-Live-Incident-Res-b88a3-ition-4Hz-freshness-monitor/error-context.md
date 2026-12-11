@@ -7,225 +7,210 @@
 # Test info
 
 - Name: incident.spec.ts >> Live Incident Response — Multi-User, Freshness, Map, Video & Audit >> [T03,T04,T14,FR-2.2,FR-2.3,FR-4.3,§6.2,§6.6] Map marker sync, participant coords, drone position & 4Hz freshness monitor
-- Location: scenarios\incident.spec.ts:86:3
+- Location: scenarios\incident.spec.ts:87:3
 
 # Error details
 
 ```
-Test timeout of 60000ms exceeded.
+Test timeout of 90000ms exceeded.
 ```
 
-```
-Fixture "trace recording" timeout of 60000ms exceeded during teardown.
-```
+# Page snapshot
 
-```
-Error: browserContext.close: Target page, context or browser has been closed
-```
-
-# Test source
-
-```ts
-  47  |     });
-  48  | 
-  49  |     const u1 = await openContext(browser);
-  50  |     const u2 = await openContext(browser, { width: 390, height: 844 }); // Mobile phone viewport
-  51  |     const monitor = new FreshnessInvariantMonitor();
-  52  | 
-  53  |     try {
-  54  |       await u1.page.goto(joinUrl(inc.inviteUrlFragment));
-  55  |       await u1.page.getByTestId('join-name-input').fill('Chief Miller');
-  56  |       await u1.page.getByTestId('join-role-input').fill('Fire Dept');
-  57  |       // Rapid double-click Join
-  58  |       await u1.page.getByTestId('join-submit-btn').evaluate((b) => {
-  59  |         (b as HTMLButtonElement).click();
-  60  |         (b as HTMLButtonElement).click();
-  61  |       });
-  62  |       await u1.page.waitForURL(`**/incident/${inc.incident.id}*`);
-  63  |       monitor.start(u1.page);
-  64  | 
-  65  |       await u2.page.goto(joinUrl(inc.inviteUrlFragment));
-  66  |       await u2.page.getByTestId('join-name-input').fill('Medic Sarah');
-  67  |       await u2.page.getByTestId('join-submit-btn').click();
-  68  |       await u2.page.waitForURL(`**/incident/${inc.incident.id}*`);
-  69  | 
-  70  |       await expect.poll(async () => Number(await u1.page.getByTestId('participant-count').textContent())).toBe(3);
-  71  |       await IncidentOracle.verifyMembershipMatches(u1.page, inc.incident.id, inc.ownerToken);
-  72  | 
-  73  |       // Mobile tab bar usable on 390x844
-  74  |       await expect(u2.page.getByTestId('mobile-tab-bar')).toBeVisible();
-  75  |       await u2.page.getByTestId('mobile-tab-chat').click();
-  76  |       await expect(u2.page.getByTestId('incident-chat-panel')).toBeVisible();
-  77  | 
-  78  |       monitor.assertClean();
-  79  |     } finally {
-  80  |       monitor.stop();
-  81  |       await u1.ctx.close();
-  82  |       await u2.ctx.close();
-  83  |     }
-  84  |   });
-  85  | 
-  86  |   test('[T03,T04,T14,FR-2.2,FR-2.3,FR-4.3,§6.2,§6.6] Map marker sync, participant coords, drone position & 4Hz freshness monitor', async ({ browser }) => {
-  87  |     const inc = await createIncident({
-  88  |       title: 'Tank 3 Leak',
-  89  |       location: { latitude: 18.5204, longitude: 73.8567 },
-  90  |       droneIds: ['drone-1'],
-  91  |     });
-  92  |     const shadowTel = new TelemetryShadowClient();
-  93  |     const shadowInc = new IncidentShadowClient();
-  94  |     await shadowTel.connect(['drone-1']);
-  95  |     await shadowInc.connect(inc.incident.id, inc.ownerToken);
-  96  | 
-  97  |     const u1 = await openContext(browser);
-  98  |     const u2 = await openContext(browser);
-  99  |     const monitor = new FreshnessInvariantMonitor();
-  100 | 
-  101 |     try {
-  102 |       await u1.page.goto(joinUrl(inc.inviteUrlFragment));
-  103 |       await u1.page.getByTestId('join-name-input').fill('Pilot A');
-  104 |       await u1.page.getByTestId('join-submit-btn').click();
-  105 |       await u1.page.waitForURL(`**/incident/${inc.incident.id}*`);
-  106 |       monitor.start(u1.page);
-  107 | 
-  108 |       await u2.page.goto(joinUrl(inc.inviteUrlFragment));
-  109 |       await u2.page.getByTestId('join-name-input').fill('Crew B');
-  110 |       await u2.page.getByTestId('join-submit-btn').click();
-  111 |       await u2.page.waitForURL(`**/incident/${inc.incident.id}*`);
-  112 | 
-  113 |       // Wait for drone telemetry on map
-  114 |       await expect.poll(async () => (await u1.page.evaluate(() => window.__INCIDENT_QA__?.getEntities() ?? [])).some((e) => e.kind === 'drone')).toBe(true);
-  115 |       await MapOracle.verifyDronePositionAndFreshness(u1.page, 'drone-1', shadowTel);
-  116 | 
-  117 |       // User A creates a point marker via API (or UI) and verify User B + Shadow receive once
-  118 |       const snap = await apiJson<{ participants: Array<{ id: string; displayName: string }> }>(`/api/incidents/${inc.incident.id}`, { token: inc.ownerToken });
-  119 |       const crewB = snap.data.participants.find((p) => p.displayName === 'Crew B')!;
-  120 |       await apiJson(`/api/incidents/${inc.incident.id}/location`, {
-  121 |         method: 'PATCH',
-  122 |         token: inc.ownerToken,
-  123 |         body: { latitude: 18.521, longitude: 73.857 },
-  124 |       });
-  125 |       await expect.poll(async () => (await u1.page.evaluate(() => window.__INCIDENT_QA__?.getEntities() ?? [])).some((e) => e.kind === 'participant')).toBe(true);
-  126 |       await MapOracle.verifyParticipantCoords(u1.page, inc.incident.ownerId, 18.5204, 73.8567);
-  127 | 
-  128 |       await apiJson(`/api/incidents/${inc.incident.id}/annotations`, {
-  129 |         method: 'POST',
-  130 |         token: inc.ownerToken,
-  131 |         body: {
-  132 |           kind: 'point',
-  133 |           label: 'Venting Cylinder',
-  134 |           geometry: { type: 'Point', coordinates: [73.8572, 18.5209] },
-  135 |           clientEventId: 'ann-t03-1',
-  136 |         },
-  137 |       });
-  138 |       await expect.poll(() => shadowInc.events.filter((e) => e.type === 'annotation.created').length).toBe(1);
-  139 |       RealtimeOracle.verifyExactlyOnceBroadcast(shadowInc, 'annotation.created', 1);
-  140 |       expect(crewB).toBeTruthy();
-  141 | 
-  142 |       monitor.assertClean();
-  143 |     } finally {
-  144 |       monitor.stop();
-  145 |       shadowTel.disconnect();
-  146 |       shadowInc.disconnect();
-> 147 |       await u1.ctx.close();
-      |       ^ Error: browserContext.close: Target page, context or browser has been closed
-  148 |       await u2.ctx.close();
-  149 |     }
-  150 |   });
-  151 | 
-  152 |   test('[T05,T06,T07,T12,FR-3.2,FR-3.3,§8.1] Telemetry switch, dynamic fields, video freeze, socket-delay 4000ms & drone removal', async ({ browser }) => {
-  153 |     const inc = await createIncident({
-  154 |       title: 'Substation Flood',
-  155 |       location: { latitude: 18.5204, longitude: 73.8567 },
-  156 |       droneIds: ['drone-1', 'drone-2'],
-  157 |     });
-  158 |     const u1 = await openContext(browser);
-  159 |     const monitor = new FreshnessInvariantMonitor();
-  160 | 
-  161 |     try {
-  162 |       await u1.page.goto(joinUrl(inc.inviteUrlFragment));
-  163 |       await u1.page.getByTestId('join-name-input').fill('Commander');
-  164 |       await u1.page.getByTestId('join-submit-btn').click();
-  165 |       await u1.page.waitForURL(`**/incident/${inc.incident.id}*`);
-  166 |       monitor.start(u1.page);
-  167 | 
-  168 |       // Verify drone-1 telemetry & video identity
-  169 |       await expect(u1.page.getByTestId('telemetry-field-flight_status.flight_status')).toBeVisible({ timeout: 10_000 });
-  170 |       await expect(u1.page.getByTestId('freshness-video')).toHaveAttribute('data-freshness', 'Live', { timeout: 10_000 });
-  171 |       await TelemetryOracle.verifyDroneTelemetryMatchesSim(u1.page, 'drone-1');
-  172 |       await VideoOracle.verifyStreamIdentityAndProgression(u1.page, 'drone-1', true);
-  173 | 
-  174 |       // T07: Switch to drone-2 and verify telemetry & video stream identity match drone-2
-  175 |       await u1.page.getByTestId('drone-tab-drone-2').click();
-  176 |       await expect(u1.page.getByTestId('incident-video-drone')).toHaveText('drone-2');
-  177 |       await expect(u1.page.getByTestId('freshness-video')).toHaveAttribute('data-freshness', 'Live', { timeout: 10_000 });
-  178 |       await TelemetryOracle.verifyDroneTelemetryMatchesSim(u1.page, 'drone-2');
-  179 |       await VideoOracle.verifyStreamIdentityAndProgression(u1.page, 'drone-2', true);
-  180 | 
-  181 |       // T06: Freeze video and verify UI stops claiming Live
-  182 |       await injectFault({ kind: 'video-freeze', deviceId: 'drone-2', seconds: 8 });
-  183 |       await expect
-  184 |         .poll(async () => u1.page.getByTestId('freshness-video').getAttribute('data-freshness'), { timeout: 10_000 })
-  185 |         .not.toBe('Live');
-  186 |       await VideoOracle.verifyStreamIdentityAndProgression(u1.page, 'drone-2', false);
-  187 |       await clearFaults();
-  188 | 
-  189 |       // T05: Inject 4000ms socket-delay (clearly beyond 2.5s Live threshold)
-  190 |       await injectFault({ kind: 'socket-delay', value: 4000 });
-  191 |       await expect
-  192 |         .poll(async () => u1.page.getByTestId('freshness-telemetry').getAttribute('data-freshness'), { timeout: 10_000 })
-  193 |         .not.toBe('Live');
-  194 |       await clearFaults();
-  195 | 
-  196 |       monitor.assertClean();
-  197 |     } finally {
-  198 |       monitor.stop();
-  199 |       await u1.ctx.close();
-  200 |     }
-  201 |   });
-  202 | 
-  203 |   test('[T08,T09,T10,T11,FR-1.5,FR-5.1,FR-5.2,FR-5.3,§8.3,§8.4,§8.5] Recovery, late join, close, ledger history & scrub-replay audit', async ({ browser }) => {
-  204 |     const inc = await createIncident({
-  205 |       title: 'Bridge Collapse',
-  206 |       location: { latitude: 18.5204, longitude: 73.8567 },
-  207 |       droneIds: ['drone-1'],
-  208 |     });
-  209 |     const ledger: ActionLedgerEntry[] = [{ kind: 'incident.created' }];
-  210 | 
-  211 |     const u1 = await openContext(browser);
-  212 |     try {
-  213 |       await u1.page.goto(joinUrl(inc.inviteUrlFragment));
-  214 |       await u1.page.getByTestId('join-name-input').fill('Lead A');
-  215 |       await u1.page.getByTestId('join-submit-btn').click();
-  216 |       await u1.page.waitForURL(`**/incident/${inc.incident.id}*`);
-  217 |       ledger.push({ kind: 'participant.joined', actorName: 'Lead A' });
-  218 | 
-  219 |       // Send a message and capture live digest at seq=k for scrub-replay audit
-  220 |       await u1.page.getByTestId('chat-input').fill('Evacuate north gate');
-  221 |       await u1.page.getByTestId('chat-send-btn').click();
-  222 |       ledger.push({ kind: 'message.sent', actorName: 'Lead A' });
-  223 |       await expect.poll(async () => u1.page.locator('[data-testid^="chat-msg-"]').count()).toBe(1);
-  224 | 
-  225 |       const liveDigestAtK = await u1.page.evaluate(() => window.__INCIDENT_QA__?.getDigest() ?? null);
-  226 |       expect(liveDigestAtK).toBeTruthy();
-  227 | 
-  228 |       // T08: Kick sockets, send another event while disconnected, verify recovery via afterSeq
-  229 |       await injectFault({ kind: 'socket-kick' });
-  230 |       await apiJson(`/api/incidents/${inc.incident.id}/messages`, {
-  231 |         method: 'POST',
-  232 |         token: inc.ownerToken,
-  233 |         body: { text: 'Message during kick', clientEventId: 'msg-during-kick' },
-  234 |       });
-  235 |       ledger.push({ kind: 'message.sent' });
-  236 |       await RecoveryOracle.verifyRecoveredEvents(u1.page, ledger.length);
-  237 | 
-  238 |       // T09: Late joiner receives complete prior context
-  239 |       const late = await openContext(browser);
-  240 |       await late.page.goto(joinUrl(inc.inviteUrlFragment));
-  241 |       await late.page.getByTestId('join-name-input').fill('Hazmat Late');
-  242 |       await late.page.getByTestId('join-submit-btn').click();
-  243 |       await late.page.waitForURL(`**/incident/${inc.incident.id}*`);
-  244 |       ledger.push({ kind: 'participant.joined', actorName: 'Hazmat Late' });
-  245 |       await expect(late.page.getByTestId('catchup-brief')).toContainText('2 messages');
-  246 |       await late.ctx.close();
-  247 | 
+```yaml
+- generic [ref=e3]:
+  - banner [ref=e4]:
+    - generic [ref=e5]:
+      - strong [ref=e6]: Tank 3 Leak
+      - generic [ref=e7]: active
+      - generic [ref=e8]: 02:03
+      - generic [ref=e9]: "Socket: Live"
+  - generic [ref=e11]:
+    - complementary [ref=e12]:
+      - generic [ref=e14]:
+        - heading "Participants 3" [level=2] [ref=e15]:
+          - generic [ref=e16]: Participants
+          - generic [ref=e17]: "3"
+        - list [ref=e18]:
+          - listitem [ref=e19]:
+            - generic [ref=e20]:
+              - strong [ref=e21]: Incident Owner
+              - generic [ref=e22]: (Owner)
+              - text: disconnected
+            - generic [ref=e23]: "Loc: Disconnected"
+          - listitem [ref=e25]:
+            - generic [ref=e26]:
+              - strong [ref=e27]: Pilot A
+              - generic [ref=e28]: (Responder)
+              - text: connected
+            - generic [ref=e29]: "Loc: Unavailable"
+          - listitem [ref=e31]:
+            - generic [ref=e32]:
+              - strong [ref=e33]: Crew B
+              - generic [ref=e34]: (Responder)
+              - text: disconnected
+            - generic [ref=e35]: "Loc: Unavailable"
+      - generic [ref=e38]:
+        - tablist [ref=e39]:
+          - button "drone-1" [ref=e40] [cursor=pointer]
+        - generic [ref=e41]:
+          - generic [ref=e42]: "Telemetry: Live"
+          - generic [ref=e44]: "Pos: Live"
+          - generic [ref=e46]: "Video: Live"
+        - generic [ref=e49]:
+          - generic [ref=e50]: drone-1
+          - generic [ref=e51]: http://localhost:8889/drone-1/whep
+        - generic [ref=e53]:
+          - generic [ref=e54]:
+            - term [ref=e55]: heartbeat.connected
+            - definition [ref=e56]: "true"
+          - generic [ref=e57]:
+            - term [ref=e58]: heartbeat.system_time
+            - definition [ref=e59]: "1796931706479"
+          - generic [ref=e60]:
+            - term [ref=e61]: heartbeat.device_heartbeat_timestamp
+            - definition [ref=e62]: "1796931706479"
+          - generic [ref=e63]:
+            - term [ref=e64]: global_position.position.latitude
+            - definition [ref=e65]: "18.561"
+          - generic [ref=e66]:
+            - term [ref=e67]: global_position.position.longitude
+            - definition [ref=e68]: "73.694"
+          - generic [ref=e69]:
+            - term [ref=e70]: global_position.position.height
+            - definition [ref=e71]: "0"
+          - generic [ref=e72]:
+            - term [ref=e73]: global_position.position.elevation
+            - definition [ref=e74]: "560"
+          - generic [ref=e75]:
+            - term [ref=e76]: global_position.position.gps_satellites
+            - definition [ref=e77]: "18"
+          - generic [ref=e78]:
+            - term [ref=e79]: global_position.speed.horizontal
+            - definition [ref=e80]: "0"
+          - generic [ref=e81]:
+            - term [ref=e82]: global_position.speed.vertical
+            - definition [ref=e83]: "0"
+          - generic [ref=e84]:
+            - term [ref=e85]: global_position.home_position.latitude
+            - definition [ref=e86]: "18.561"
+          - generic [ref=e87]:
+            - term [ref=e88]: global_position.home_position.longitude
+            - definition [ref=e89]: "73.694"
+          - generic [ref=e90]:
+            - term [ref=e91]: global_position.home_position.distance
+            - definition [ref=e92]: "0"
+          - generic [ref=e93]:
+            - term [ref=e94]: global_position.timestamp
+            - definition [ref=e95]: "1796931706479"
+          - generic [ref=e96]:
+            - term [ref=e97]: attitude.roll
+            - definition [ref=e98]: "0"
+          - generic [ref=e99]:
+            - term [ref=e100]: attitude.pitch
+            - definition [ref=e101]: "0"
+          - generic [ref=e102]:
+            - term [ref=e103]: attitude.yaw
+            - definition [ref=e104]: "47"
+          - generic [ref=e105]:
+            - term [ref=e106]: battery.percent
+            - definition [ref=e107]: "100"
+          - generic [ref=e108]:
+            - term [ref=e109]: battery.voltage
+            - definition [ref=e110]: "25.2"
+          - generic [ref=e111]:
+            - term [ref=e112]: battery.temperature
+            - definition [ref=e113]: "30"
+          - generic [ref=e114]:
+            - term [ref=e115]: battery.remaining_flight_time
+            - definition [ref=e116]: "1000"
+          - generic [ref=e117]:
+            - term [ref=e118]: flight_status.flight_status
+            - definition [ref=e119]: standby
+          - generic [ref=e120]:
+            - term [ref=e121]: flight_status.mode
+            - definition [ref=e122]: auto
+          - generic [ref=e123]:
+            - term [ref=e124]: flight_status.in_air
+            - definition [ref=e125]: "false"
+          - generic [ref=e126]:
+            - term [ref=e127]: flight_status.armed
+            - definition [ref=e128]: "false"
+    - main [ref=e129]:
+      - generic [ref=e131]:
+        - textbox "Label" [ref=e132]: Hazard
+        - button "Drop Marker" [ref=e133] [cursor=pointer]
+        - button "Draw Zone" [ref=e134] [cursor=pointer]
+    - complementary [ref=e140]:
+      - generic [ref=e142]:
+        - heading "Chat & Observations" [level=2] [ref=e143]
+        - generic [ref=e144]:
+          - combobox [ref=e145]:
+            - option "Everyone (Broadcast)" [selected]
+            - 'option "DM: Incident Owner"'
+            - 'option "DM: Crew B"'
+          - generic [ref=e146]:
+            - textbox "Message..." [ref=e147]
+            - button "Send" [ref=e148] [cursor=pointer]
+        - generic [ref=e150]:
+          - textbox "Share field observation..." [ref=e151]
+          - button "Share Obs" [ref=e152] [cursor=pointer]
+      - generic [ref=e154]:
+        - heading "History & Catch-Up" [level=2] [ref=e155]
+        - generic [ref=e156]:
+          - strong [ref=e157]: "Catch-up brief:"
+          - text: 3 active participants, 0 map markers, 0 observations, 0 messages.
+        - list [ref=e158]:
+          - listitem [ref=e159]:
+            - generic [ref=e160]: "#1"
+            - generic [ref=e161]: 1:09:43 AM
+            - generic [ref=e162]: Incident "Tank 3 Leak" started
+          - listitem [ref=e163]:
+            - generic [ref=e164]: "#2"
+            - generic [ref=e165]: 1:09:43 AM
+            - generic [ref=e166]: Incident Owner joined
+          - listitem [ref=e167]:
+            - generic [ref=e168]: "#3"
+            - generic [ref=e169]: 1:09:44 AM
+            - generic [ref=e170]: Incident Owner connected
+          - listitem [ref=e171]:
+            - generic [ref=e172]: "#4"
+            - generic [ref=e173]: 1:09:50 AM
+            - generic [ref=e174]: Pilot A joined
+          - listitem [ref=e175]:
+            - generic [ref=e176]: "#5"
+            - generic [ref=e177]: 1:09:50 AM
+            - generic [ref=e178]: Pilot A connected
+          - listitem [ref=e179]:
+            - generic [ref=e180]: "#6"
+            - generic [ref=e181]: 1:09:50 AM
+            - generic [ref=e182]: Pilot A disconnected
+          - listitem [ref=e183]:
+            - generic [ref=e184]: "#7"
+            - generic [ref=e185]: 1:09:50 AM
+            - generic [ref=e186]: Pilot A connected
+          - listitem [ref=e187]:
+            - generic [ref=e188]: "#8"
+            - generic [ref=e189]: 1:09:54 AM
+            - generic [ref=e190]: Crew B joined
+          - listitem [ref=e191]:
+            - generic [ref=e192]: "#9"
+            - generic [ref=e193]: 1:09:54 AM
+            - generic [ref=e194]: Crew B connected
+          - listitem [ref=e195]:
+            - generic [ref=e196]: "#10"
+            - generic [ref=e197]: 1:09:54 AM
+            - generic [ref=e198]: Crew B connected
+          - listitem [ref=e199]:
+            - generic [ref=e200]: "#11"
+            - generic [ref=e201]: 1:09:54 AM
+            - generic [ref=e202]: Crew B disconnected
+          - listitem [ref=e203]:
+            - generic [ref=e204]: "#12"
+            - generic [ref=e205]: 1:10:00 AM
+            - generic [ref=e206]: Incident Owner updated location
+          - listitem [ref=e207]:
+            - generic [ref=e208]: "#13"
+            - generic [ref=e209]: 1:10:07 AM
+            - generic [ref=e210]: Incident Owner disconnected
 ```

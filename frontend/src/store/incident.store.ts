@@ -154,6 +154,8 @@ export function computeIncidentDigest(snap: IncidentSnapshot) {
 
 export interface IncidentState {
   snapshot: IncidentSnapshot | null;
+  baseSnapshot: IncidentSnapshot | null;
+  initialSeq: number;
   events: IncidentEvent[];
   token: string | null;
   role: 'owner' | 'participant' | 'reviewer' | null;
@@ -187,6 +189,8 @@ export interface IncidentState {
 
 export const useIncidentStore = create<IncidentState>((set, get) => ({
   snapshot: null,
+  baseSnapshot: null,
+  initialSeq: 0,
   events: [],
   token: null,
   role: null,
@@ -201,9 +205,13 @@ export const useIncidentStore = create<IncidentState>((set, get) => ({
   videoFrameUpdatedAt: {},
 
   initSession({ snapshot, token, role, actorId, events }) {
+    const evList = events ?? [];
+    const initialSeq = evList.length > 0 ? Math.min(snapshot.seq, evList[0].seq - 1) : snapshot.seq;
     set({
       snapshot,
-      events: events ?? [],
+      baseSnapshot: snapshot,
+      initialSeq,
+      events: evList,
       token,
       role,
       actorId,
@@ -218,14 +226,29 @@ export const useIncidentStore = create<IncidentState>((set, get) => ({
   },
 
   applyEvent(ev) {
-    const { snapshot, events } = get();
+    const { snapshot, baseSnapshot, initialSeq, events } = get();
     if (!snapshot || ev.incidentId !== snapshot.id) return;
-    if (ev.seq <= snapshot.seq || events.some((e) => e.seq === ev.seq)) return;
-    const nextSnap = foldIncidentEvent(snapshot, ev);
+    if (ev.seq <= initialSeq || events.some((e) => e.seq === ev.seq)) return;
+    const isOutOfOrder = ev.seq < snapshot.seq;
+    if (!isOutOfOrder) {
+      const nextSnap = foldIncidentEvent(snapshot, ev);
+      set({
+        snapshot: nextSnap,
+        events: [...events, ev],
+        closed: nextSnap.status === 'closed',
+      });
+      return;
+    }
+    // Out-of-order event arrived: fold sorted events onto baseSnapshot
+    const merged = [...events, ev].sort((a, b) => a.seq - b.seq);
+    let rebuilt = baseSnapshot ?? snapshot;
+    for (const item of merged) {
+      if (item.seq > initialSeq) rebuilt = foldIncidentEvent(rebuilt, item);
+    }
     set({
-      snapshot: nextSnap,
-      events: [...events, ev],
-      closed: nextSnap.status === 'closed',
+      snapshot: rebuilt,
+      events: merged,
+      closed: rebuilt.status === 'closed',
     });
   },
 

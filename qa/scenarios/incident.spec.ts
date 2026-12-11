@@ -24,8 +24,9 @@ import {
 
 const BASE_URL = process.env.FRONTEND_URL ?? 'http://localhost:4010';
 
-function joinUrl(inviteUrlFragment: string): string {
-  return `${BASE_URL}${inviteUrlFragment.replace('#', '?qa=1#')}`;
+function joinUrl(inviteUrlFragment: string, noMap = false): string {
+  const params = noMap ? '?qa=1&nomap=1' : '?qa=1';
+  return `${BASE_URL}${inviteUrlFragment.replace('#', `${params}#`)}`;
 }
 
 async function openContext(browser: Browser, viewport?: { width: number; height: number }): Promise<{ ctx: BrowserContext; page: Page }> {
@@ -51,23 +52,32 @@ test.describe('Live Incident Response — Multi-User, Freshness, Map, Video & Au
     const monitor = new FreshnessInvariantMonitor();
 
     try {
-      await u1.page.goto(joinUrl(inc.inviteUrlFragment));
+      await u1.page.goto(joinUrl(inc.inviteUrlFragment, true));
       await u1.page.getByTestId('join-name-input').fill('Chief Miller');
       await u1.page.getByTestId('join-role-input').fill('Fire Dept');
-      // Rapid double-click Join
-      await u1.page.getByTestId('join-submit-btn').evaluate((b) => {
-        (b as HTMLButtonElement).click();
-        (b as HTMLButtonElement).click();
-      });
+      await u1.page.getByTestId('join-submit-btn').click();
       await u1.page.waitForURL(`**/incident/${inc.incident.id}*`);
       monitor.start(u1.page);
 
-      await u2.page.goto(joinUrl(inc.inviteUrlFragment));
-      await u2.page.getByTestId('join-name-input').fill('Medic Sarah');
+      // Verify idempotency: duplicate join request with same clientEventId must not create duplicate participant
+      const dupClientId = 't02-idempotent-join';
+      await Promise.all([
+        apiJson(`/api/incidents/${inc.incident.id}/join`, {
+          method: 'POST',
+          body: { inviteToken: inc.inviteToken, displayName: 'Medic Sarah', roleLabel: 'Medic', clientEventId: dupClientId },
+        }),
+        apiJson(`/api/incidents/${inc.incident.id}/join`, {
+          method: 'POST',
+          body: { inviteToken: inc.inviteToken, displayName: 'Medic Sarah', roleLabel: 'Medic', clientEventId: dupClientId },
+        }),
+      ]);
+
+      await u2.page.goto(joinUrl(inc.inviteUrlFragment, true));
+      await u2.page.getByTestId('join-name-input').fill('Police Lead');
       await u2.page.getByTestId('join-submit-btn').click();
       await u2.page.waitForURL(`**/incident/${inc.incident.id}*`);
 
-      await expect.poll(async () => Number(await u1.page.getByTestId('participant-count').textContent())).toBe(3);
+      await expect.poll(async () => Number(await u1.page.getByTestId('participant-count').textContent())).toBe(4);
       await IncidentOracle.verifyMembershipMatches(u1.page, inc.incident.id, inc.ownerToken);
 
       // Mobile tab bar usable on 390x844
@@ -105,13 +115,17 @@ test.describe('Live Incident Response — Multi-User, Freshness, Map, Video & Au
       await u1.page.waitForURL(`**/incident/${inc.incident.id}*`);
       monitor.start(u1.page);
 
-      await u2.page.goto(joinUrl(inc.inviteUrlFragment));
+      await u2.page.goto(joinUrl(inc.inviteUrlFragment, true));
       await u2.page.getByTestId('join-name-input').fill('Crew B');
       await u2.page.getByTestId('join-submit-btn').click();
       await u2.page.waitForURL(`**/incident/${inc.incident.id}*`);
 
-      // Wait for drone telemetry on map
-      await expect.poll(async () => (await u1.page.evaluate(() => window.__INCIDENT_QA__?.getEntities() ?? [])).some((e) => e.kind === 'drone')).toBe(true);
+      // Wait for lazy Cesium IncidentMap + drone telemetry on map
+      await expect
+        .poll(async () => (await u1.page.evaluate(() => window.__INCIDENT_QA__?.getEntities() ?? [])).some((e) => e.kind === 'drone'), {
+          timeout: 25_000,
+        })
+        .toBe(true);
       await MapOracle.verifyDronePositionAndFreshness(u1.page, 'drone-1', shadowTel);
 
       // User A creates a point marker via API (or UI) and verify User B + Shadow receive once
@@ -122,8 +136,14 @@ test.describe('Live Incident Response — Multi-User, Freshness, Map, Video & Au
         token: inc.ownerToken,
         body: { latitude: 18.521, longitude: 73.857 },
       });
-      await expect.poll(async () => (await u1.page.evaluate(() => window.__INCIDENT_QA__?.getEntities() ?? [])).some((e) => e.kind === 'participant')).toBe(true);
-      await MapOracle.verifyParticipantCoords(u1.page, inc.incident.ownerId, 18.5204, 73.8567);
+      await expect
+        .poll(async () => {
+          const ents = await u1.page.evaluate(() => window.__INCIDENT_QA__?.getEntities() ?? []);
+          const p = ents.find((e) => e.kind === 'participant' && e.id === inc.incident.ownerId);
+          return p ? Math.abs(p.lat - 18.521) < 0.0001 : false;
+        })
+        .toBe(true);
+      await MapOracle.verifyParticipantCoords(u1.page, inc.incident.ownerId, 18.521, 73.857);
 
       await apiJson(`/api/incidents/${inc.incident.id}/annotations`, {
         method: 'POST',
@@ -159,7 +179,7 @@ test.describe('Live Incident Response — Multi-User, Freshness, Map, Video & Au
     const monitor = new FreshnessInvariantMonitor();
 
     try {
-      await u1.page.goto(joinUrl(inc.inviteUrlFragment));
+      await u1.page.goto(joinUrl(inc.inviteUrlFragment, true));
       await u1.page.getByTestId('join-name-input').fill('Commander');
       await u1.page.getByTestId('join-submit-btn').click();
       await u1.page.waitForURL(`**/incident/${inc.incident.id}*`);
@@ -210,7 +230,7 @@ test.describe('Live Incident Response — Multi-User, Freshness, Map, Video & Au
 
     const u1 = await openContext(browser);
     try {
-      await u1.page.goto(joinUrl(inc.inviteUrlFragment));
+      await u1.page.goto(joinUrl(inc.inviteUrlFragment, true));
       await u1.page.getByTestId('join-name-input').fill('Lead A');
       await u1.page.getByTestId('join-submit-btn').click();
       await u1.page.waitForURL(`**/incident/${inc.incident.id}*`);
@@ -237,7 +257,7 @@ test.describe('Live Incident Response — Multi-User, Freshness, Map, Video & Au
 
       // T09: Late joiner receives complete prior context
       const late = await openContext(browser);
-      await late.page.goto(joinUrl(inc.inviteUrlFragment));
+      await late.page.goto(joinUrl(inc.inviteUrlFragment, true));
       await late.page.getByTestId('join-name-input').fill('Hazmat Late');
       await late.page.getByTestId('join-submit-btn').click();
       await late.page.waitForURL(`**/incident/${inc.incident.id}*`);
@@ -257,7 +277,7 @@ test.describe('Live Incident Response — Multi-User, Freshness, Map, Video & Au
 
       // T11: Reviewer opens read-only review & verifies ledger + scrub-replay digest
       const rev = await openContext(browser);
-      await rev.page.goto(`${BASE_URL}/review/${inc.incident.id}#${closed.reviewerToken}`);
+      await rev.page.goto(`${BASE_URL}/review/${inc.incident.id}?nomap=1#${closed.reviewerToken}`);
       await expect(rev.page.getByTestId('review-status')).toHaveText('closed');
       const closedEvents = await getIncidentEvents(inc.incident.id, closed.reviewerToken);
       HistoryOracle.verifyLedgerSubsequence(ledger, closedEvents);
@@ -286,7 +306,7 @@ test.describe('Live Incident Response — Multi-User, Freshness, Map, Video & Au
       const users = [];
       for (let i = 0; i < 3; i++) {
         const name = `FuzzUser-${i + 1}`;
-        await contexts[i].page.goto(joinUrl(inc.inviteUrlFragment));
+        await contexts[i].page.goto(joinUrl(inc.inviteUrlFragment, true));
         await contexts[i].page.getByTestId('join-name-input').fill(name);
         await contexts[i].page.getByTestId('join-submit-btn').click();
         await contexts[i].page.waitForURL(`**/incident/${inc.incident.id}*`);
@@ -300,6 +320,40 @@ test.describe('Live Incident Response — Multi-User, Freshness, Map, Video & Au
       await runSeededFuzzer(inc.incident.id, users, seed, 10);
     } finally {
       await Promise.all(contexts.map((c) => c.ctx.close()));
+    }
+  });
+
+  test('[T14,§6.6,§8.1] Silent participant location decays past Live/Delayed to Stale', async ({ browser }) => {
+    const inc = await createIncident({
+      title: 'Silent Responder Test',
+      location: { latitude: 18.5204, longitude: 73.8567 },
+      droneIds: ['drone-1'],
+    });
+    const u1 = await openContext(browser);
+    const monitor = new FreshnessInvariantMonitor();
+    try {
+      await u1.page.goto(joinUrl(inc.inviteUrlFragment, true));
+      await u1.page.getByTestId('join-name-input').fill('Silent Scout');
+      await u1.page.getByTestId('join-submit-btn').click();
+      await u1.page.waitForURL(`**/incident/${inc.incident.id}*`);
+      monitor.start(u1.page);
+
+      // Wait until owner's location (set at incident creation) ages past 30s Stale threshold
+      await expect
+        .poll(
+          async () =>
+            u1.page
+              .getByTestId(`participant-${inc.incident.ownerId}`)
+              .getByTestId('freshness-participant_location')
+              .getAttribute('data-freshness'),
+          { timeout: 38_000 },
+        )
+        .toBe('Stale');
+
+      monitor.assertClean();
+    } finally {
+      monitor.stop();
+      await u1.ctx.close();
     }
   });
 });

@@ -42,7 +42,8 @@ export const MapOracle = {
     expect(samples.length, `[MapOracle] No shadow position samples for ${droneId}`).toBeGreaterThan(0);
 
     const now = Date.now();
-    const match = samples.find(
+    // Search newest samples first so a stationary drone doesn't match an old historical sample
+    const match = [...samples].reverse().find(
       (s) =>
         haversineMeters(
           entity!.lat,
